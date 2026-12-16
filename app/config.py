@@ -1,7 +1,10 @@
 """Loyiha konfiguratsiyasi (.env dan o'qiladi)."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -17,12 +20,38 @@ def _int(name: str, default: int) -> int:
         return default
 
 
+def _detect_webapp_url() -> str:
+    explicit = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    vercel_host = (
+        os.getenv("VERCEL_PROJECT_PRODUCTION_URL", "").strip()
+        or os.getenv("VERCEL_URL", "").strip()
+    )
+    if vercel_host:
+        clean = re.sub(r"^https?://", "", vercel_host).rstrip("/")
+        return f"https://{clean}"
+    return ""
+
+
+def _detect_database_url() -> str:
+    for key in ("DATABASE_URL", "POSTGRES_URL", "POSTGRES_PRISMA_URL"):
+        val = os.getenv(key, "").strip()
+        if val:
+            if val.startswith("postgres://"):
+                val = "postgresql://" + val[len("postgres://"):]
+            return val
+    return ""
+
+
 BOT_TOKEN: str = os.getenv("BOT_TOKEN", "").strip()
 BOT_USERNAME: str = os.getenv("BOT_USERNAME", "YoutubeKanaluzbot").strip().lstrip("@")
-WEBAPP_URL: str = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+WEBAPP_URL: str = _detect_webapp_url()
+WEBHOOK_SECRET: str = os.getenv("WEBHOOK_SECRET", "").strip()
 HOST: str = os.getenv("HOST", "0.0.0.0")
 PORT: int = _int("PORT", 8080)
 
+DATABASE_URL: str = _detect_database_url()
 DB_PATH: Path = Path(os.getenv("DB_PATH", str(BASE_DIR / "data" / "kanalai.db")))
 WEBAPP_DIR: Path = BASE_DIR / "webapp"
 
@@ -37,6 +66,45 @@ AI_MODEL: str = os.getenv("AI_MODEL", "gpt-4o-mini")
 AI_FALLBACK_MODEL: str = os.getenv("AI_FALLBACK_MODEL", "").strip()
 
 DEV_MODE: bool = os.getenv("DEV_MODE", "0").strip() == "1"
+
+
+def get_webhook_secret() -> str:
+    """Telegram webhook so'rovlarini tekshirish uchun maxfiy kalit."""
+    if WEBHOOK_SECRET:
+        return WEBHOOK_SECRET
+    if not BOT_TOKEN:
+        return ""
+    return hmac.new(b"kanalai-webhook", BOT_TOKEN.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def reload_webapp_url() -> bool:
+    """`.env` dagi WEBAPP_URL ni qayta o'qiydi (tunnel manzili o'zgarganda)."""
+    global WEBAPP_URL
+    url = ""
+    try:
+        for line in (BASE_DIR / ".env").read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line.startswith("WEBAPP_URL="):
+                url = line.split("=", 1)[1].strip().strip("'\"").rstrip("/")
+                break
+    except OSError:
+        return False
+    if url.startswith("https://") and url != WEBAPP_URL:
+        WEBAPP_URL = url
+        os.environ["WEBAPP_URL"] = url
+        return True
+    return False
+
+
+# ===== Narxlar (so'm) =====
+BONUS_AMOUNT: int = 20_000
+BONUS_USERS: int = 15
+MESSAGE_PRICE: int = 400
+MIN_TOPUP: int = 5_000
+MAX_TOPUP: int = 500_000
+TOPUP_METHODS: tuple[str, ...] = ("Click", "Payme", "Naqd")
+
+APP_NAME = "KanalAI"
 
 
 def reload_webapp_url() -> bool:

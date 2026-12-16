@@ -2,5 +2,6 @@ aiogram>=3.22
 fastapi>=0.115
 uvicorn[standard]>=0.30
 aiosqlite>=0.20
+asyncpg>=0.30
 httpx>=0.27
 python-dotenv>=1.0

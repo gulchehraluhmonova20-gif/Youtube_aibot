@@ -10,11 +10,11 @@ from datetime import datetime, timezone
 from typing import Annotated
 from urllib.parse import parse_qsl
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import ai, catalog, config, db, notify
+from . import ai, catalog, config, db, notify, telegram_app
 from .utils import esc, fmt
 
 log = logging.getLogger(__name__)
@@ -146,6 +146,78 @@ async def health():
         "service": config.APP_NAME,
         "bot_username": config.BOT_USERNAME,
         "dev_mode": config.DEV_MODE,
+        "storage": "postgres" if db.is_postgres() else "sqlite",
+        "webapp_url_set": bool(config.WEBAPP_URL),
+    }
+
+
+def _check_secret(provided: str | None) -> bool:
+    if not provided:
+        return False
+    expected = config.get_webhook_secret()
+    if expected and hmac.compare_digest(provided, expected):
+        return True
+    if config.BOT_TOKEN and hmac.compare_digest(provided, config.BOT_TOKEN):
+        return True
+    return False
+
+
+@app.post("/api/telegram/webhook")
+async def telegram_webhook(
+    request: Request,
+    x_telegram_bot_api_secret_token: Annotated[
+        str | None, Header(alias="X-Telegram-Bot-Api-Secret-Token")
+    ] = None,
+):
+    if not config.BOT_TOKEN:
+        raise HTTPException(500, "BOT_TOKEN sozlanmagan")
+    expected = config.get_webhook_secret()
+    if expected and not (
+        x_telegram_bot_api_secret_token
+        and hmac.compare_digest(x_telegram_bot_api_secret_token, expected)
+    ):
+        raise HTTPException(403, "Ruxsat etilmagan webhook so'rovi")
+
+    payload = await request.json()
+    await telegram_app.process_webhook_update(payload)
+    return {"ok": True}
+
+
+@app.api_route("/api/telegram/setup", methods=["GET", "POST"])
+async def telegram_setup(
+    request: Request,
+    secret: str | None = None,
+    x_setup_secret: Annotated[str | None, Header(alias="X-Setup-Secret")] = None,
+):
+    if not config.BOT_TOKEN:
+        raise HTTPException(500, "BOT_TOKEN sozlanmagan")
+    if not _check_secret(x_setup_secret or secret):
+        raise HTTPException(403, "Maxfiy kalit noto'g'ri")
+
+    req_base = str(request.base_url).rstrip("/")
+    if req_base.startswith("http://") and request.headers.get("x-forwarded-proto") == "https":
+        req_base = "https://" + req_base[len("http://"):]
+    base_url = config.WEBAPP_URL or req_base
+    if not base_url.startswith("https://"):
+        raise HTTPException(400, "Webhook uchun HTTPS manzil kerak")
+
+    await db.init_db()
+    bot = telegram_app.create_bot()
+    try:
+        webhook_url = await telegram_app.configure_bot_ui(
+            bot,
+            base_url,
+            set_webhook=True,
+            webhook_secret=config.get_webhook_secret(),
+        )
+    finally:
+        await bot.session.close()
+
+    return {
+        "ok": True,
+        "webhook_url": webhook_url,
+        "webapp_url": base_url,
+        "storage": "postgres" if db.is_postgres() else "sqlite",
     }
 
 

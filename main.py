@@ -11,14 +11,11 @@ import logging
 import sys
 
 import uvicorn
-from aiogram import Bot, Dispatcher
-from aiogram.client.default import DefaultBotProperties
-from aiogram.enums import ParseMode
-from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
+from aiogram import Bot
+from aiogram.types import MenuButtonWebApp, WebAppInfo
 
-from app import config, db
+from app import config, db, telegram_app
 from app.api import app
-from app.bot import router
 
 logging.basicConfig(
     level=logging.INFO,
@@ -55,10 +52,7 @@ async def main() -> None:
 
     await db.init_db()
 
-    bot = Bot(
-        token=config.BOT_TOKEN,
-        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
-    )
+    bot = telegram_app.create_bot()
 
     try:
         me = await bot.get_me()
@@ -75,28 +69,8 @@ async def main() -> None:
     if not config.ADMIN_IDS:
         log.warning("ADMIN_IDS bo'sh — birinchi /start bosgan foydalanuvchi admin bo'ladi.")
 
-    dp = Dispatcher()
-    dp.include_router(router)
-
     with contextlib.suppress(Exception):
-        await bot.set_my_commands([
-            BotCommand(command="start", description="Bosh menyu"),
-            BotCommand(command="ai", description="AI chat haqida"),
-            BotCommand(command="balans", description="Balansim"),
-            BotCommand(command="tarif", description="Tariflar"),
-            BotCommand(command="orders", description="Buyurtmalarim"),
-            BotCommand(command="help", description="Yordam"),
-            BotCommand(command="id", description="Telegram ID"),
-        ])
-
-    if config.WEBAPP_URL.startswith("https://"):
-        with contextlib.suppress(Exception):
-            await bot.set_chat_menu_button(
-                menu_button=MenuButtonWebApp(
-                    text="Ilova",
-                    web_app=WebAppInfo(url=config.WEBAPP_URL),
-                )
-            )
+        await telegram_app.configure_bot_ui(bot, config.WEBAPP_URL)
 
     server = uvicorn.Server(
         uvicorn.Config(
@@ -109,9 +83,9 @@ async def main() -> None:
     )
 
     poll_task = asyncio.create_task(
-        dp.start_polling(
+        telegram_app.dp.start_polling(
             bot,
-            allowed_updates=dp.resolve_used_update_types(),
+            allowed_updates=telegram_app.dp.resolve_used_update_types(),
             handle_signals=False,
         )
     )
