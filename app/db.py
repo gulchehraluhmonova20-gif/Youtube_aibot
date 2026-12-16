@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+import ssl
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import weakref
 
 import aiosqlite
@@ -238,10 +240,34 @@ class _DbSession:
             await self._conn.execute("SELECT pg_advisory_xact_lock($1)", key)
 
 
+def _pg_connect_args(dsn: str) -> tuple[str, dict]:
+    """Neon/Supabase DSN dagi libpq parametrlarini asyncpg ga moslaydi."""
+    parts = urlsplit(dsn)
+    kept: list[tuple[str, str]] = []
+    sslmode = ""
+    for k, v in parse_qsl(parts.query, keep_blank_values=True):
+        lk = k.lower()
+        if lk == "sslmode":
+            sslmode = v.lower()
+        elif lk in ("channel_binding", "connect_timeout"):
+            continue
+        else:
+            kept.append((k, v))
+
+    clean_dsn = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(kept), parts.fragment))
+    kwargs: dict = {"statement_cache_size": 0}
+    if sslmode == "disable":
+        kwargs["ssl"] = False
+    elif sslmode in ("require", "verify-ca", "verify-full", "prefer") or "neon.tech" in parts.netloc:
+        kwargs["ssl"] = ssl.create_default_context()
+    return clean_dsn, kwargs
+
+
 async def _connect_pg():
     import asyncpg
 
-    return await asyncpg.connect(config.DATABASE_URL, statement_cache_size=0)
+    clean_dsn, kwargs = _pg_connect_args(config.DATABASE_URL)
+    return await asyncpg.connect(clean_dsn, **kwargs)
 
 
 async def init_db() -> None:
