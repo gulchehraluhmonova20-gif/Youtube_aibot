@@ -7,6 +7,7 @@ from aiogram import F, Router
 from aiogram.enums import ChatAction
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
+    BufferedInputFile,
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -616,6 +617,7 @@ async def cb_order_cancel(cb: CallbackQuery):
 @router.message(F.text, ~F.text.startswith("/"))
 async def handle_ai(message: Message):
     user = await get_user_from(message)
+    text = (message.text or "").strip()
 
     try:
         method, amount = await db.charge_ai(user["tg_id"])
@@ -629,16 +631,50 @@ async def handle_ai(message: Message):
         )
         return
 
+    is_img, aspect = ai.detect_image_request(text)
+    if is_img:
+        kind = (
+            "avatar" if any(k in text.lower() for k in ("avatar", "avatarka", "logo"))
+            else "banner" if "banner" in text.lower()
+            else "thumb" if any(k in text.lower() for k in ("muqova", "thumbnail", "oblojka"))
+            else "general"
+        )
+        try:
+            await message.bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
+            prompt = await ai.build_image_prompt(text, kind=kind, aspect=aspect)
+            img_bytes = await ai.generate_image(prompt, aspect=aspect, kind=kind)
+            await db.log_ai(user["id"], "user", text, 0)
+            await db.log_ai(user["id"], "assistant", f"[Rasm yaratildi: {kind}]", amount)
+            updated = await db.get_user(user["tg_id"]) or user
+            await message.answer_photo(
+                BufferedInputFile(img_bytes, filename=f"kanalai_{kind}.png"),
+                caption="🎨 <b>Rasm tayyor!</b>" + ai_footer(updated, method, amount),
+            )
+            return
+        except ai.ImageUnavailableError as exc:
+            await db.refund_ai(user["id"], method, amount)
+            log.warning("Chat rasm xizmati mavjud emas: %s", exc)
+            await message.answer(
+                "⚠️ <b>Rasm yaratish hozircha faol emas</b> (rasm API limiti tugagan yoki ulanmagan).\n"
+                "To'lov balansingizga qaytarildi ✅"
+            )
+            return
+        except ai.AIError as exc:
+            await db.refund_ai(user["id"], method, amount)
+            log.warning("Chat rasm xatosi: %s", exc)
+            await message.answer("⚠️ Rasm yaratishda xatolik yuz berdi. To'lov qaytarildi.")
+            return
+
     try:
         await message.bot.send_chat_action(message.chat.id, ChatAction.TYPING)
         history = await db.ai_history(user["id"], 10)
-        answer = await ai.ask_ai(history, message.text or "", user.get("first_name") or "")
+        answer = await ai.ask_ai(history, text, user.get("first_name") or "")
     except ai.AIError:
         await db.refund_ai(user["id"], method, amount)
         await message.answer("⚠️ AI xizmatida xatolik yuz berdi. To'lov qaytarildi. Qayta urinib ko'ring.")
         return
 
-    await db.log_ai(user["id"], "user", message.text or "", 0)
+    await db.log_ai(user["id"], "user", text, 0)
     await db.log_ai(user["id"], "assistant", answer, amount)
 
     updated = await db.get_user(user["tg_id"]) or user

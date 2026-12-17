@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import ai, catalog, config, db, notify, telegram_app
+from . import ai, catalog, config, db, fulfill, notify, telegram_app
 from .utils import esc, fmt
 
 log = logging.getLogger(__name__)
@@ -268,26 +268,12 @@ async def create_order(data: OrderIn, user: dict = Depends(current_user)):
             },
         )
 
-    details = (order.get("details") or "").strip() or "—"
-    await notify.notify_admins(
-        f"🆕 <b>Yangi buyurtma #{order['id']}</b>\n\n"
-        f"👤 {esc(user.get('first_name'))} (@{esc(user.get('username') or '—')})\n"
-        f"🆔 <code>{user['tg_id']}</code>\n"
-        f"🛠 {esc(order['title'])}\n"
-        f"💰 {fmt(order['price'])} so'm\n"
-        f"📝 {esc(details[:600])}",
-        reply_markup={
-            "inline_keyboard": [[
-                {"text": "✅ Bajarildi", "callback_data": f"order:done:{order['id']}"},
-                {"text": "❌ Bekor (pul qaytarish)", "callback_data": f"order:cancel:{order['id']}"},
-            ]]
-        },
-    )
+    order, message = await fulfill.auto_fulfill_order(order, user)
     return {
         "ok": True,
         "order": order,
         "user": user_json(updated),
-        "message": "Buyurtma qabul qilindi. Tez orada admin siz bilan bog'lanadi.",
+        "message": message,
     }
 
 

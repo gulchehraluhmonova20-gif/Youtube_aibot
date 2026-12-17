@@ -342,17 +342,33 @@
   function orderRow(o) {
     const svc = state.catalog.find((s) => s.key === o.service_key);
     const st = statusInfo(o.status);
-    return `<div class="order-item">
+    return `<div class="order-item" data-action="open-order-detail" data-id="${o.id}" style="cursor:pointer">
       <div class="order-ic">${esc(svc?.icon || '🛠')}</div>
       <div class="grow">
         <div class="order-title">${esc(o.title)}</div>
-        <div class="order-meta">#${o.id} · ${dt(o.created_at)}</div>
+        <div class="order-meta">#${o.id} · ${dt(o.created_at)}${o.result ? ' · Natijani ko\'rish' : ''}</div>
       </div>
       <div>
         <div class="order-price">${money(o.price)}</div>
         <div class="order-status"><span class="chip ${st.cls}">${esc(st.label)}</span></div>
       </div>
     </div>`;
+  }
+
+  function openOrderDetail(id) {
+    const o = state.orders.find((x) => Number(x.id) === Number(id));
+    if (!o) return;
+    const st = statusInfo(o.status);
+    openSheet(`
+      ${sheetHead(o.title, `#${o.id} · ${st.label}`)}
+      <div class="summary">
+        <div class="summary-row"><span>Holat</span><b>${esc(st.label)}</b></div>
+        <div class="summary-row"><span>Narx</span><b>${money(o.price)}</b></div>
+        ${o.details ? `<div class="summary-row"><span>Izoh</span><b>${esc(o.details)}</b></div>` : ''}
+      </div>
+      ${o.result ? `<div class="field-label">Tayyor natija</div><div class="summary" style="white-space:pre-wrap;line-height:1.5;font-size:13.5px">${esc(o.result)}</div>` : ''}
+      <div class="note-box">${icon('info')}<span>${o.result ? "Natija Telegram botingizga ham yuborildi." : "Buyurtma jarayonda. Tayyor bo'lgach botga yuboriladi."}</span></div>
+    `);
   }
 
   // ==================== Services ====================
@@ -365,7 +381,7 @@
       <div class="tab">
         <div class="page-title">
           <h1>Xizmatlar</h1>
-          <p>Kanalingizni 0 dan ochish uchun tayyor xizmatlar. Har biri admin tomonidan bajariladi.</p>
+          <p>Kanalingizni 0 dan ochish uchun tayyor xizmatlar. Ko'pchiligi AI orqali bir necha soniyada tayyor bo'ladi.</p>
         </div>
         ${u.discount > 0 ? `<div class="discount-banner">${icon('check')} ${esc(u.tariff_title)} tarifi faol — barcha xizmatlarga ${u.discount}% chegirma!</div>` : ''}
         <div class="filters">
@@ -374,7 +390,7 @@
         <div class="service-list">
           ${items.length ? items.map(serviceCard).join('') : '<div class="card empty">Bu bo\'limda hozircha xizmat yo\'q.</div>'}
         </div>
-        <p class="center tiny muted mt16">Buyurtmadan so'ng admin 1–24 soat ichida bog'lanadi.</p>
+        <p class="center tiny muted mt16">Tayyor natija darhol Telegram botingizga yuboriladi.</p>
       </div>`;
   }
 
@@ -741,7 +757,7 @@ Nimadan boshlaymiz?`);
       ${after < 0
         ? `<button class="btn" data-action="open-topup">${icon('wallet')} Balansni to'ldirish</button>`
         : `<button class="btn" data-action="submit-order" data-key="${esc(s.key)}">Buyurtma berish — ${money(s.final_price)}</button>`}
-      <div class="note-box">${icon('info')}<span>Buyurtma qabul qilingach admin siz bilan Telegram orqali bog'lanadi. Xizmat bajarilmasa, pul balansga qaytariladi.</span></div>
+      <div class="note-box">${icon('info')}<span>Buyurtma AI orqali tezkor tayyorlanib Telegram botingizga yuboriladi (dizayn kerak bo'lsa admin ham qo'shiladi).</span></div>
     `);
   }
 
@@ -825,6 +841,9 @@ Nimadan boshlaymiz?`);
       render();
       toast(res.message || 'Buyurtma qabul qilindi ✅', 'success');
       haptic('success');
+      if (res.order?.result && res.order?.status === 'done') {
+        openOrderDetail(res.order.id);
+      }
     } catch (error) {
       handleError(error);
     } finally {
@@ -926,6 +945,7 @@ Nimadan boshlaymiz?`);
       case 'go-profile': switchTab('profile'); break;
       case 'open-topup': openTopup(Number(el.dataset.need || 0)); break;
       case 'open-order': openOrder(el.dataset.key); break;
+      case 'open-order-detail': openOrderDetail(el.dataset.id); break;
       case 'open-tariff': openTariff(el.dataset.code); break;
       case 'close-sheet': closeSheet(); break;
       case 'submit-order': submitOrder(el.dataset.key, el); break;

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 import logging
 import re
 
@@ -264,3 +266,321 @@ Kichik matn: "Obuna bo'ling 🔔 | Yangi videolar har juma"
 
 def fallback_note() -> str:
     return "demo" if not config.AI_API_KEY else "ai"
+
+
+# ==================== Rasm generatsiyasi va Xizmat AI ====================
+
+class ImageError(AIError):
+    pass
+
+
+class ImageUnavailableError(ImageError):
+    """Rasm API kvotasi tugagan yoki sozlanmagan."""
+
+
+_IMG_VISUAL_WORDS = (
+    "rasm", "surat", "kartinka", "avatar", "avatarka", "logo", "logotip",
+    "banner", "muqova", "thumbnail", "oblojka", "dizayn", "photo", "image",
+    "picture", "icon",
+)
+_IMG_ACTION_WORDS = (
+    "chiz", "yasa", "qilib ber", "tayyorla", "yarat", "generat", "draw",
+    "create", "make", "design", "ber", "qil", "tashla",
+)
+_TEXT_ONLY_HINTS = (
+    "matn", "matni", "yoz", "yozib", "g'oya", "goya", "nom", "nomi",
+    "tavsif", "tegl", "seo", "ssenariy", "maslahat", "reja", "nima deb",
+)
+_GEMINI_IMAGE_MODELS = (
+    "gemini-2.5-flash-image",
+    "gemini-3.1-flash-image",
+    "gemini-nano-banana-3",
+)
+_TARGET_SIZES = {
+    "avatar": (1024, 1024),
+    "banner": (2048, 1152),
+    "thumb": (1280, 720),
+}
+
+
+def detect_image_request(text: str) -> tuple[bool, str]:
+    """Matndan rasm yaratish so'rovini aniqlaydi. (is_image, aspect_ratio)"""
+    low = (text or "").lower().replace("’", "'").strip()
+    if not low:
+        return False, "1:1"
+
+    has_visual = any(w in low for w in _IMG_VISUAL_WORDS)
+    if not has_visual:
+        return False, "1:1"
+
+    has_explicit_pic = any(w in low for w in ("rasm", "surat", "kartinka", "chiz", "avatar", "logo", "muqova", "thumbnail", "oblojka", "image", "photo"))
+    has_text_hint = any(w in low for w in _TEXT_ONLY_HINTS)
+    if has_text_hint and not any(w in low for w in ("rasm", "surat", "kartinka", "chiz")):
+        return False, "1:1"
+
+    if has_explicit_pic or any(w in low for w in _IMG_ACTION_WORDS):
+        aspect = "16:9" if any(w in low for w in ("banner", "muqova", "thumbnail", "oblojka", "16:9")) else "1:1"
+        return True, aspect
+
+    return False, "1:1"
+
+
+def resize_image_for_kind(data: bytes, kind: str) -> bytes:
+    """Rasmni xizmat turiga mos o'lchamga keltiradi (Pillow mavjud bo'lsa)."""
+    target = _TARGET_SIZES.get(kind)
+    if not target:
+        return data
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:
+        return data
+
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            rgb = img.convert("RGB")
+            fitted = ImageOps.fit(rgb, target, method=Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            fitted.save(buf, format="PNG", optimize=True)
+            return buf.getvalue()
+    except Exception:
+        return data
+
+
+async def build_image_prompt(user_text: str, kind: str = "general", aspect: str = "1:1") -> str:
+    """Foydalanuvchi matnidan sifatli inglizcha rasm prompti tuzadi."""
+    style_hint = {
+        "avatar": "centered minimal 3D/vector YouTube channel profile avatar logo, clean bold icon, high contrast, works well in circular crop, no tiny text",
+        "banner": "wide 16:9 YouTube channel banner art, clean modern studio lighting, rich composition in the center safe zone, no cluttered small text",
+        "thumb": "high-CTR eye-catching 16:9 YouTube video thumbnail background, dramatic studio lighting, vivid colors, bold focal subject, no gibberish text",
+        "general": "vibrant modern high-detail studio digital illustration, clean composition, no distorted text",
+    }.get(kind, "vibrant modern high-detail digital illustration")
+
+    if config.AI_API_KEY:
+        try:
+            prompt_req = (
+                f"Convert this user request into a concise, vivid English image generation prompt (max 65 words). "
+                f"Target format: {aspect}, style: {style_hint}. "
+                f"Return ONLY the English prompt with no quotes or explanation.\n\n"
+                f"User request: {user_text[:600]}"
+            )
+            english = await ask_ai([], prompt_req, "")
+            clean = " ".join(english.strip().strip('"\'`').split())
+            if clean and len(clean) >= 10:
+                return clean[:500]
+        except AIError:
+            pass
+
+    return f"{style_hint}, inspired by: {' '.join(user_text.split())[:280]}"
+
+
+async def _gen_gemini_image(client: httpx.AsyncClient, prompt: str, aspect: str) -> bytes:
+    api_key = config.IMAGE_API_KEY or config.AI_API_KEY
+    if not api_key:
+        raise ImageUnavailableError("Gemini rasm kaliti yo'q")
+
+    models: list[str] = []
+    if config.IMAGE_MODEL:
+        models.append(config.IMAGE_MODEL)
+    for m in _GEMINI_IMAGE_MODELS:
+        if m not in models:
+            models.append(m)
+
+    last_status = 0
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+        for use_aspect in (True, False):
+            gen_cfg: dict = {"responseModalities": ["IMAGE"]}
+            if use_aspect:
+                gen_cfg["imageConfig"] = {"aspectRatio": aspect}
+            payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
+            try:
+                resp = await client.post(url, headers=headers, json=payload)
+            except httpx.HTTPError as exc:
+                log.warning("Gemini image HTTP xatosi (%s): %s", model, exc)
+                break
+
+            last_status = resp.status_code
+            if resp.status_code == 400 and use_aspect:
+                continue
+            if resp.status_code == 200:
+                parts = resp.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                for part in parts:
+                    inline = part.get("inlineData") or part.get("inline_data")
+                    if inline and inline.get("data"):
+                        return base64.b64decode(inline["data"])
+                break
+            log.warning("Gemini image %s (%s): %s", resp.status_code, model, resp.text[:200])
+            if resp.status_code in (401, 403):
+                raise ImageUnavailableError("Gemini rasm kaliti yaroqsiz")
+            break
+
+    if last_status == 429:
+        raise ImageUnavailableError("Gemini rasm kvotasi (429) tugagan yoki Billing yoqilmagan")
+    raise ImageError("Gemini rasm yaratib bermadi")
+
+
+async def _gen_hf_image(client: httpx.AsyncClient, prompt: str, aspect: str) -> bytes:
+    if not config.HF_TOKEN:
+        raise ImageUnavailableError("HF_TOKEN yo'q")
+    w, h = (1280, 720) if aspect == "16:9" else (1024, 1024)
+    url = f"https://router.huggingface.co/hf-inference/models/{config.HF_IMAGE_MODEL}"
+    resp = await client.post(
+        url,
+        headers={"Authorization": f"Bearer {config.HF_TOKEN}", "Content-Type": "application/json"},
+        json={"inputs": prompt, "parameters": {"width": w, "height": h}},
+    )
+    if resp.status_code == 200 and resp.content:
+        return resp.content
+    log.warning("HF image %s: %s", resp.status_code, resp.text[:200])
+    if resp.status_code in (401, 402, 403, 429):
+        raise ImageUnavailableError("Hugging Face rasm limiti yoki kalit xatosi")
+    raise ImageError("Hugging Face rasm yaratmadi")
+
+
+async def _gen_cloudflare_image(client: httpx.AsyncClient, prompt: str, aspect: str) -> bytes:
+    if not (config.CLOUDFLARE_ACCOUNT_ID and config.CLOUDFLARE_API_TOKEN):
+        raise ImageUnavailableError("Cloudflare kalitlari yo'q")
+    w, h = (1280, 720) if aspect == "16:9" else (1024, 1024)
+    url = (
+        f"https://api.cloudflare.com/client/v4/accounts/"
+        f"{config.CLOUDFLARE_ACCOUNT_ID}/ai/run/{config.CLOUDFLARE_IMAGE_MODEL}"
+    )
+    resp = await client.post(
+        url,
+        headers={"Authorization": f"Bearer {config.CLOUDFLARE_API_TOKEN}"},
+        json={"prompt": prompt, "width": w, "height": h},
+    )
+    if resp.status_code == 200:
+        ctype = resp.headers.get("content-type", "")
+        if "application/json" in ctype:
+            b64 = (resp.json().get("result") or {}).get("image")
+            if b64:
+                return base64.b64decode(b64)
+        elif resp.content:
+            return resp.content
+    log.warning("Cloudflare image %s: %s", resp.status_code, resp.text[:200])
+    raise ImageUnavailableError("Cloudflare rasm xatosi")
+
+
+async def _gen_openai_image(client: httpx.AsyncClient, prompt: str, aspect: str) -> bytes:
+    api_key = config.IMAGE_API_KEY or config.AI_API_KEY
+    base = config.IMAGE_BASE_URL or config.AI_BASE_URL
+    if not api_key or not base:
+        raise ImageUnavailableError("OpenAI rasm kaliti yo'q")
+    size = "1792x1024" if aspect == "16:9" else "1024x1024"
+    resp = await client.post(
+        f"{base}/images/generations",
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": config.IMAGE_MODEL or "gpt-image-1",
+            "prompt": prompt,
+            "size": size,
+            "n": 1,
+        },
+    )
+    if resp.status_code == 200:
+        item = (resp.json().get("data") or [{}])[0]
+        if item.get("b64_json"):
+            return base64.b64decode(item["b64_json"])
+        if item.get("url"):
+            img_r = await client.get(item["url"])
+            if img_r.status_code == 200:
+                return img_r.content
+    log.warning("OpenAI image %s: %s", resp.status_code, resp.text[:200])
+    raise ImageUnavailableError("OpenAI rasm xatosi")
+
+
+async def generate_image(prompt: str, aspect: str = "1:1", kind: str = "general") -> bytes:
+    """Rasm yaratadi (Nano Banana / HF / Cloudflare / OpenAI)."""
+    provider = config.IMAGE_PROVIDER
+    order: list[str] = []
+    if provider in ("huggingface", "cloudflare", "gemini", "openai"):
+        order = [provider]
+    else:
+        if config.HF_TOKEN:
+            order.append("huggingface")
+        if config.CLOUDFLARE_ACCOUNT_ID and config.CLOUDFLARE_API_TOKEN:
+            order.append("cloudflare")
+        if config.IMAGE_API_KEY or (config.AI_API_KEY and "generativelanguage.googleapis.com" in config.AI_BASE_URL):
+            order.append("gemini")
+        elif config.IMAGE_BASE_URL and (config.IMAGE_API_KEY or config.AI_API_KEY):
+            order.append("openai")
+
+    if not order:
+        raise ImageUnavailableError("Rasm yaratish uchun API kalit ulanmagan")
+
+    runners = {
+        "huggingface": _gen_hf_image,
+        "cloudflare": _gen_cloudflare_image,
+        "gemini": _gen_gemini_image,
+        "openai": _gen_openai_image,
+    }
+    last_exc: Exception | None = None
+    async with httpx.AsyncClient(timeout=httpx.Timeout(35.0, connect=10.0)) as client:
+        for name in order:
+            try:
+                raw = await runners[name](client, prompt, aspect)
+                return resize_image_for_kind(raw, kind)
+            except ImageUnavailableError as exc:
+                last_exc = exc
+            except ImageError as exc:
+                last_exc = exc
+
+    if isinstance(last_exc, ImageUnavailableError):
+        raise last_exc
+    raise ImageError("Rasm yaratib bo'lmadi") from last_exc
+
+
+SERVICE_PROMPTS = {
+    "name": (
+        "Foydalanuvchi buyurtmasi: YouTube kanal nomi va @username.\n"
+        "7 ta kreativ, esda qoladigan kanal nomi va har biriga mos @username variantlarini tuz. "
+        "Nega aynan shu nomlar yaxshi ekanini qisqa tushuntir."
+    ),
+    "desc": (
+        "Foydalanuvchi buyurtmasi: YouTube kanal tavsifi (About).\n"
+        "Qidiruvga mos (SEO), jozibali tayyor kanal tavsifini yoz (nusxalab qo'yishga tayyor), "
+        "shuningdek 5 ta asosiy kalit so'z va hashtaglar ber."
+    ),
+    "seo": (
+        "Foydalanuvchi buyurtmasi: YouTube SEO to'plami.\n"
+        "Kanal va videolar uchun 15 ta kuchli kalit so'z/teg, 10 ta hashtag va "
+        "har bir video ostiga qo'yiladigan tayyor tavsif shablonini tuz."
+    ),
+    "script": (
+        "Foydalanuvchi buyurtmasi: 5–8 daqiqalik YouTube video ssenariysi.\n"
+        "Vaqt belgilari bilan (0:00 hook, kirish, asosiy 3 ta bo'lim, xulosa va obuna chaqiruvi) "
+        "to'liq, jonli va qiziqarli ssenariy yoz."
+    ),
+    "audit": (
+        "Foydalanuvchi buyurtmasi: YouTube kanal auditi va 30 kunlik o'sish rejasi.\n"
+        "Asosiy xatolar checklisti, CTR va retentionni oshirish bo'yicha aniq qadamlar hamda "
+        "4 haftalik kontent rejasini tuz."
+    ),
+    "full": (
+        "Foydalanuvchi buyurtmasi: YouTube kanalni 0 dan ochish paketi.\n"
+        "1) 5 ta kanal nomi + @username\n"
+        "2) Tayyor SEO kanal tavsifi\n"
+        "3) Banner uchun shior matni\n"
+        "4) 10 ta SEO teg va hashtag\n"
+        "5) Birinchi 5 ta video uchun g'oya va sarlavha ber."
+    ),
+}
+
+
+async def generate_service_text(
+    service_key: str,
+    title: str,
+    details: str,
+    first_name: str = "",
+) -> str:
+    """Matnli xizmat buyurtmasini avtomatik AI orqali bajaradi."""
+    base_instruction = SERVICE_PROMPTS.get(service_key, f"Xizmat: {title}")
+    user_details = (details or "").strip() or "Umumiy o'zbek tilidagi zamonaviy YouTube kanali."
+    prompt = (
+        f"{base_instruction}\n\n"
+        f"Mijoz talabi / kanal mavzusi:\n{user_details}\n\n"
+        "Javobni o'zbek tilida, aniq, chiroyli tuzilgan va darrov ishlatishga tayyor holda ber."
+    )
+    return await ask_ai([], prompt, first_name)

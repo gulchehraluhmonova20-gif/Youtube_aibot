@@ -9,7 +9,7 @@ SERVICES: list[dict] = [
         "price": 2_000,
         "tag": "Oson",
         "icon": "✏️",
-        "eta": "1–2 soat",
+        "eta": "⚡ Avtomatik (10 soniya)",
     },
     {
         "key": "avatar",
@@ -18,7 +18,7 @@ SERVICES: list[dict] = [
         "price": 4_000,
         "tag": "Dizayn",
         "icon": "🖼",
-        "eta": "6 soat",
+        "eta": "⚡ Avtomatik / 6 soat",
     },
     {
         "key": "banner",
@@ -27,7 +27,7 @@ SERVICES: list[dict] = [
         "price": 4_000,
         "tag": "Dizayn",
         "icon": "🎨",
-        "eta": "6 soat",
+        "eta": "⚡ Avtomatik / 6 soat",
     },
     {
         "key": "desc",
@@ -36,7 +36,7 @@ SERVICES: list[dict] = [
         "price": 4_000,
         "tag": "Oson",
         "icon": "📝",
-        "eta": "3 soat",
+        "eta": "⚡ Avtomatik (10 soniya)",
     },
     {
         "key": "seo",
@@ -45,7 +45,7 @@ SERVICES: list[dict] = [
         "price": 6_000,
         "tag": "O'rta",
         "icon": "🔍",
-        "eta": "8 soat",
+        "eta": "⚡ Avtomatik (10 soniya)",
     },
     {
         "key": "thumb",
@@ -54,7 +54,7 @@ SERVICES: list[dict] = [
         "price": 8_000,
         "tag": "Dizayn",
         "icon": "🎬",
-        "eta": "12 soat",
+        "eta": "⚡ Avtomatik / 12 soat",
     },
     {
         "key": "script",
@@ -63,7 +63,7 @@ SERVICES: list[dict] = [
         "price": 10_000,
         "tag": "O'rta",
         "icon": "📜",
-        "eta": "24 soat",
+        "eta": "⚡ Avtomatik (15 soniya)",
     },
     {
         "key": "audit",
@@ -72,7 +72,7 @@ SERVICES: list[dict] = [
         "price": 12_000,
         "tag": "Premium",
         "icon": "📊",
-        "eta": "24 soat",
+        "eta": "⚡ Avtomatik (15 soniya)",
     },
     {
         "key": "full",

@@ -33,13 +33,43 @@ async def notify_admins(text: str, reply_markup: dict | None = None) -> None:
                 log.warning("Admin %s ga xabar yuborilmadi: %s", chat_id, exc)
 
 
-async def notify_user(tg_id: int, text: str) -> None:
+async def notify_user(tg_id: int, text: str, parse_mode: str = "HTML") -> bool:
+    if not config.BOT_TOKEN:
+        return False
     url = f"https://api.telegram.org/bot{config.BOT_TOKEN}/sendMessage"
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            await client.post(
+            resp = await client.post(
                 url,
-                json={"chat_id": tg_id, "text": text[:4000], "parse_mode": "HTML"},
+                json={"chat_id": tg_id, "text": text[:4000], "parse_mode": parse_mode},
             )
+            return resp.status_code == 200
     except httpx.HTTPError as exc:
         log.warning("Userga xabar yuborilmadi: %s", exc)
+        return False
+
+
+async def notify_photo(
+    tg_id: int,
+    image_bytes: bytes,
+    caption: str = "",
+    filename: str = "kanalai.png",
+) -> bool:
+    if not config.BOT_TOKEN or not image_bytes:
+        return False
+    url = f"https://api.telegram.org/bot{config.BOT_TOKEN}/sendPhoto"
+    data: dict = {"chat_id": str(tg_id)}
+    if caption:
+        data["caption"] = caption[:1000]
+        data["parse_mode"] = "HTML"
+    try:
+        async with httpx.AsyncClient(timeout=25) as client:
+            resp = await client.post(
+                url,
+                data=data,
+                files={"photo": (filename, image_bytes, "image/png")},
+            )
+            return resp.status_code == 200
+    except httpx.HTTPError as exc:
+        log.warning("Userga rasm yuborilmadi: %s", exc)
+        return False

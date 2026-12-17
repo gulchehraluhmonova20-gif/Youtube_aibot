@@ -65,6 +65,16 @@ AI_BASE_URL: str = os.getenv("AI_BASE_URL", "https://api.openai.com/v1").rstrip(
 AI_MODEL: str = os.getenv("AI_MODEL", "gpt-4o-mini")
 AI_FALLBACK_MODEL: str = os.getenv("AI_FALLBACK_MODEL", "").strip()
 
+IMAGE_PROVIDER: str = os.getenv("IMAGE_PROVIDER", "auto").strip().lower()
+IMAGE_API_KEY: str = os.getenv("IMAGE_API_KEY", "").strip()
+IMAGE_BASE_URL: str = os.getenv("IMAGE_BASE_URL", "").strip().rstrip("/")
+IMAGE_MODEL: str = os.getenv("IMAGE_MODEL", "").strip()
+HF_TOKEN: str = os.getenv("HF_TOKEN", "").strip()
+HF_IMAGE_MODEL: str = os.getenv("HF_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell").strip()
+CLOUDFLARE_ACCOUNT_ID: str = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+CLOUDFLARE_API_TOKEN: str = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
+CLOUDFLARE_IMAGE_MODEL: str = os.getenv("CLOUDFLARE_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell").strip()
+
 DEV_MODE: bool = os.getenv("DEV_MODE", "0").strip() == "1"
 
 

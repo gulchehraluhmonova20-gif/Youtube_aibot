@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS orders (
     title TEXT NOT NULL,
     price INTEGER NOT NULL,
     details TEXT,
+    result TEXT,
     status TEXT NOT NULL DEFAULT 'new',
     created_at TEXT NOT NULL
 );
@@ -156,6 +157,7 @@ CREATE TABLE IF NOT EXISTS orders (
     title TEXT NOT NULL,
     price BIGINT NOT NULL,
     details TEXT,
+    result TEXT,
     status TEXT NOT NULL DEFAULT 'new',
     created_at TEXT NOT NULL
 );
@@ -276,6 +278,7 @@ async def init_db() -> None:
         conn = await _connect_pg()
         try:
             await conn.execute(SCHEMA_POSTGRES)
+            await conn.execute("ALTER TABLE orders ADD COLUMN IF NOT EXISTS result TEXT")
             _PG_INIT_DONE = True
         finally:
             await conn.close()
@@ -287,6 +290,10 @@ async def init_db() -> None:
         await db.execute("PRAGMA busy_timeout=5000")
         await db.execute("PRAGMA journal_mode=WAL")
         await db.executescript(SCHEMA_SQLITE)
+        cur = await db.execute("PRAGMA table_info(orders)")
+        cols = {row[1] for row in await cur.fetchall()}
+        if "result" not in cols:
+            await db.execute("ALTER TABLE orders ADD COLUMN result TEXT")
         await db.commit()
         _SQLITE_INIT_PATH = str(config.DB_PATH)
     finally:
@@ -657,7 +664,7 @@ async def decide_topup(topup_id: int, approve: bool) -> tuple[dict, dict]:
         return topup, user
 
 
-async def order_action(order_id: int, action: str) -> tuple[dict, dict]:
+async def order_action(order_id: int, action: str, result_text: str | None = None) -> tuple[dict, dict]:
     """action: 'done' | 'cancel'. Bekor qilinsa pul qaytariladi."""
     async with _session(write=True) as db:
         suffix = " FOR UPDATE" if db.postgres else ""
@@ -668,7 +675,11 @@ async def order_action(order_id: int, action: str) -> tuple[dict, dict]:
             raise InvalidState("Buyurtma allaqachon yopilgan")
 
         if action == "done":
-            await db.execute("UPDATE orders SET status='done' WHERE id=?", (order_id,))
+            if result_text is not None:
+                await db.execute("UPDATE orders SET status='done', result=? WHERE id=?", (result_text, order_id))
+                order["result"] = result_text
+            else:
+                await db.execute("UPDATE orders SET status='done' WHERE id=?", (order_id,))
             order["status"] = "done"
         elif action == "cancel":
             await db.execute("UPDATE orders SET status='cancelled' WHERE id=?", (order_id,))
