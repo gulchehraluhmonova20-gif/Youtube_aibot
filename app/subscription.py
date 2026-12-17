@@ -30,10 +30,6 @@ def enabled() -> bool:
     return bool(config.REQUIRED_CHANNEL) and not config.DEV_MODE
 
 
-def _is_exempt(tg_id: int) -> bool:
-    return tg_id in config.ADMIN_IDS
-
-
 def _cache_get(tg_id: int) -> bool | None:
     item = _cache.get(tg_id)
     if not item:
@@ -71,7 +67,7 @@ def join_keyboard() -> InlineKeyboardMarkup:
 
 async def is_subscribed(bot: Bot, tg_id: int) -> bool:
     """Aiogram Bot orqali obunani tekshiradi (middleware uchun)."""
-    if not enabled() or _is_exempt(tg_id):
+    if not enabled():
         return True
     cached = _cache_get(tg_id)
     if cached is not None:
@@ -92,7 +88,7 @@ async def is_subscribed(bot: Bot, tg_id: int) -> bool:
 
 async def is_subscribed_http(tg_id: int) -> bool:
     """FastAPI/WebApp so'rovlari uchun Bot API orqali obunani tekshiradi."""
-    if not enabled() or _is_exempt(tg_id):
+    if not enabled():
         return True
     cached = _cache_get(tg_id)
     if cached is not None:
