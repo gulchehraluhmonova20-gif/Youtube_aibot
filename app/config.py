@@ -60,6 +60,25 @@ ADMIN_IDS: set[int] = {
 }
 SUPPORT_USERNAME: str = os.getenv("SUPPORT_USERNAME", "").strip().lstrip("@")
 
+# Majburiy obuna kanali: @username yoki -100... chat_id (bo'sh bo'lsa o'chirilgan).
+# Bot bu kanalda admin bo'lishi shart.
+DEFAULT_REQUIRED_CHANNEL = "@Youtube_Kanalai"  # @username yoki -100... (Vercelda ham ishlashi uchun)
+REQUIRED_CHANNEL: str = os.getenv("REQUIRED_CHANNEL", "").strip() or DEFAULT_REQUIRED_CHANNEL
+# Kanal havolasi (public @username bo'lmasa yoki taklif havolasi kerak bo'lsa).
+REQUIRED_CHANNEL_URL: str = os.getenv("REQUIRED_CHANNEL_URL", "").strip()
+
+
+def required_channel_link() -> str:
+    """Kanalga o'tish havolasi: REQUIRED_CHANNEL_URL yoki @username dan tuziladi."""
+    if REQUIRED_CHANNEL_URL:
+        return REQUIRED_CHANNEL_URL
+    channel = REQUIRED_CHANNEL.strip()
+    if channel.startswith(("https://t.me/", "http://t.me/")):
+        return channel
+    if channel.startswith("@") and len(channel) > 1:
+        return f"https://t.me/{channel[1:]}"
+    return ""
+
 AI_API_KEY: str = os.getenv("AI_API_KEY", "").strip()
 AI_BASE_URL: str = os.getenv("AI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
 AI_MODEL: str = os.getenv("AI_MODEL", "gpt-4o-mini")

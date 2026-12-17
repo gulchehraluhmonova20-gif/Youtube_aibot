@@ -15,7 +15,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from . import ai, catalog, config, db, notify
+from . import ai, catalog, config, db, notify, subscription
 from .utils import ai_html, esc, fmt, money
 
 log = logging.getLogger(__name__)
@@ -236,6 +236,37 @@ def ai_footer(user: dict, method: str, amount: int) -> str:
 
 
 # ==================== Buyruqlar ====================
+
+@router.callback_query(F.data == subscription.SUB_CHECK_CALLBACK)
+async def cb_check_subscription(cb: CallbackQuery):
+    if not await subscription.is_subscribed(cb.bot, cb.from_user.id):
+        await cb.answer(
+            "❌ Siz hali kanalga obuna bo'lmagansiz.\n"
+            "Kanalga obuna bo'lib, «✅ Obuna bo'ldim» tugmasini qayta bosing.",
+            show_alert=True,
+        )
+        return
+
+    user = await db.ensure_user(
+        cb.from_user.id, cb.from_user.username, cb.from_user.first_name
+    )
+    if cb.message:
+        try:
+            await cb.message.delete()
+        except Exception:
+            pass
+    await cb.bot.send_message(cb.from_user.id, start_text(user), reply_markup=main_kb())
+    await cb.answer("✅ Obuna tasdiqlandi!")
+
+    if user.get("just_created"):
+        bonus_line = f"\n🎁 Bonus: +{money(config.BONUS_AMOUNT)}" if user.get("bonus_received") else ""
+        await notify.notify_admins(
+            f"👤 <b>Yangi foydalanuvchi</b>\n\n"
+            f"{esc(user.get('first_name'))} (@{esc(user.get('username') or '—')})\n"
+            f"🆔 <code>{user['tg_id']}</code>{bonus_line}\n"
+            f"👥 Jami: {await db.count_users()} ta"
+        )
+
 
 @router.message(CommandStart())
 async def cmd_start(message: Message):

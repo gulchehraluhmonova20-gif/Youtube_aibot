@@ -8,6 +8,7 @@ from aiogram.types import BotCommand, MenuButtonWebApp, Update, WebAppInfo
 
 from . import config
 from .bot import router
+from .subscription import SubscriptionMiddleware
 
 BOT_COMMANDS = [
     BotCommand(command="start", description="Bosh menyu"),
@@ -21,6 +22,10 @@ BOT_COMMANDS = [
 
 dp = Dispatcher()
 dp.include_router(router)
+
+_sub_mw = SubscriptionMiddleware()
+dp.message.outer_middleware(_sub_mw)
+dp.callback_query.outer_middleware(_sub_mw)
 
 
 def create_bot() -> Bot:

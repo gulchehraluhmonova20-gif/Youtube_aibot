@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import ai, catalog, config, db, fulfill, notify, telegram_app
+from . import ai, catalog, config, db, fulfill, notify, subscription, telegram_app
 from .utils import esc, fmt
 
 log = logging.getLogger(__name__)
@@ -64,8 +64,19 @@ async def current_user(
     if not tg_user:
         raise HTTPException(401, "Ilovani Telegram bot orqali oching.")
 
+    tg_id = int(tg_user["id"])
+    if not await subscription.is_subscribed_http(tg_id):
+        raise HTTPException(
+            403,
+            {
+                "code": "not_subscribed",
+                "message": "Botdan foydalanish uchun avval kanalga obuna bo'ling.",
+                "channel_url": config.required_channel_link(),
+            },
+        )
+
     user = await db.ensure_user(
-        int(tg_user["id"]),
+        tg_id,
         tg_user.get("username"),
         tg_user.get("first_name"),
     )
@@ -148,6 +159,7 @@ async def health():
         "dev_mode": config.DEV_MODE,
         "storage": "postgres" if db.is_postgres() else "sqlite",
         "webapp_url_set": bool(config.WEBAPP_URL),
+        "required_channel_set": bool(config.REQUIRED_CHANNEL),
     }
 
 

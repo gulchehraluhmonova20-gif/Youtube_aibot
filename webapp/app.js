@@ -181,12 +181,28 @@
     if (!screen) return;
     screen.classList.remove('hidden');
 
-    if (error?.status === 401) {
+    const notSub = error?.status === 403 && error?.detail?.code === 'not_subscribed';
+    const channelLink = $('#error-channel-link');
+    const title = $('#error-title');
+
+    if (notSub) {
+      if (title) title.textContent = '📢 Kanalga obuna bo\'ling';
+      $('#error-text').textContent = error?.detail?.message || "Botdan foydalanish uchun avval kanalga obuna bo'ling, so'ng «Qayta urinish» tugmasini bosing.";
+      const url = error?.detail?.channel_url || '';
+      channelLink?.classList.toggle('hidden', !url);
+      if (channelLink && url) channelLink.href = url;
+      $('#retry-btn')?.classList.remove('hidden');
+    } else if (error?.status === 401) {
+      if (title) title.textContent = 'Ilovani bot orqali oching';
       $('#error-text').textContent = "Ilova faqat Telegram bot orqali ochiladi. Botga o'tib, «Ilovani ochish» tugmasini bosing.";
+      channelLink?.classList.add('hidden');
+      $('#retry-btn')?.classList.add('hidden');
     } else {
+      if (title) title.textContent = 'Ilovani bot orqali oching';
       $('#error-text').textContent = error?.message || "Yuklashda xatolik yuz berdi. Qayta urinib ko'ring.";
+      channelLink?.classList.add('hidden');
+      $('#retry-btn')?.classList.remove('hidden');
     }
-    $('#retry-btn')?.classList.toggle('hidden', error?.status === 401);
 
     fetch('/api/health')
       .then((r) => r.json())
